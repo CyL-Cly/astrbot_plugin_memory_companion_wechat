@@ -1688,7 +1688,11 @@ class HistoricalChatImporter:
         batch = await self.store.get_chat_import_batch(batch_id)
         if not batch:
             raise ValueError("导入批次不存在")
-        if batch.get("state") in {"completed", "completed_with_warnings", "rolled_back"}:
+        if batch.get("state") in {"completed", "completed_with_warnings"}:
+            # Resume is the explicit operation that may enrich a legacy batch;
+            # ordinary status inspection and owner correction stay read-only.
+            return await self.status(batch_id, upgrade_legacy=True)
+        if batch.get("state") == "rolled_back":
             return await self.status(batch_id)
         if batch.get("state") in {"reconciling", "enriching", "indexing"}:
             self._start_worker(batch_id)
@@ -1926,7 +1930,7 @@ class HistoricalChatImporter:
             "backup_path": str(backup),
         }
 
-    async def status(self, batch_id: str = "", *, upgrade_legacy: bool = True) -> dict[str, Any]:
+    async def status(self, batch_id: str = "", *, upgrade_legacy: bool = False) -> dict[str, Any]:
         if not batch_id:
             batches = await self.store.list_chat_import_batches(None)
             return {"batches": [self._public_batch(item) for item in batches]}

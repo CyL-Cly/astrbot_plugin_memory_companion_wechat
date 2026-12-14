@@ -314,9 +314,24 @@ class PortableMemoryArchive:
         self.export_dir = self.data_dir / "exports"
 
     async def export(self) -> dict[str, Any]:
-        stats = await self.store.stats()
-        acl_rules = await self.store.list_acl_rules()
-        acl_policies = await self.store.list_acl_policies()
+        now = datetime.now(timezone.utc)
+        self.export_dir.mkdir(parents=True, exist_ok=True)
+        snapshot_factory = getattr(self.store, "open_consistent_snapshot", None)
+        if not callable(snapshot_factory):
+            # Lightweight store doubles used by embedders can keep the original
+            # paging contract; the production store always takes the snapshot path.
+            return await self._export_from_store(self.store, now)
+        with tempfile.TemporaryDirectory(prefix=".portable-export-", dir=self.export_dir) as temp_dir:
+            snapshot = await snapshot_factory(Path(temp_dir) / "snapshot.db")
+            try:
+                return await self._export_from_store(snapshot, now)
+            finally:
+                snapshot.close()
+
+    async def _export_from_store(self, store: Any, now: datetime) -> dict[str, Any]:
+        stats = await store.stats()
+        acl_rules = await store.list_acl_rules()
+        acl_policies = await store.list_acl_policies()
         counts = {
             "memory": int(stats.get("total_memories") or 0),
             "identity": int(stats.get("identities") or 0),
@@ -325,8 +340,6 @@ class PortableMemoryArchive:
             "acl_rule": len(acl_rules),
             "acl_policy": len(acl_policies),
         }
-        now = datetime.now(timezone.utc)
-        self.export_dir.mkdir(parents=True, exist_ok=True)
         path = self.export_dir / f"memory-companion-{now.strftime('%Y%m%d-%H%M%S')}.jsonl"
         header = {
             "record_type": "header",
@@ -343,10 +356,10 @@ class PortableMemoryArchive:
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
                 self._write_line(handle, header)
                 for record_type, loader, normalizer in (
-                    ("memory", self.store.list_memories, self._memory_payload),
-                    ("identity", self.store.list_identities, self._normalized_row),
-                    ("relationship", self.store.list_relationships, self._normalized_row),
-                    ("timeline", self.store.recent_timeline, self._normalized_row),
+                    ("memory", store.list_memories, self._memory_payload),
+                    ("identity", store.list_identities, self._normalized_row),
+                    ("relationship", store.list_relationships, self._normalized_row),
+                    ("timeline", store.recent_timeline, self._normalized_row),
                 ):
                     offset = 0
                     while True:
@@ -571,6 +584,17 @@ class PortableMemoryArchive:
             "evidence": memory.evidence,
             "confidence": memory.confidence,
             "importance": memory.importance,
+            "owner_bot_id": memory.owner_bot_id,
+            "validity_status": memory.validity_status,
+            "valid_from": memory.valid_from,
+            "valid_to": memory.valid_to,
+            "salience": memory.salience,
+            "durability": memory.durability,
+            "sensitivity": memory.sensitivity,
+            "reinforcement_score": memory.reinforcement_score,
+            "injection_count": memory.injection_count,
+            "last_injected_at": memory.last_injected_at,
+            "canonical_key": memory.canonical_key,
             "review_status": memory.review_status,
             "tags": memory.tags,
             "metadata": memory.metadata,
@@ -617,6 +641,17 @@ class PortableMemoryArchive:
             evidence=clean_text(data.get("evidence"), 4000),
             confidence=cls._float(data.get("confidence"), 0.5),
             importance=cls._float(data.get("importance"), 0.3),
+            owner_bot_id=clean_text(data.get("owner_bot_id"), 120),
+            validity_status=clean_text(data.get("validity_status"), 24) or "active",
+            valid_from=clean_text(data.get("valid_from"), 80),
+            valid_to=clean_text(data.get("valid_to"), 80),
+            salience=cls._float(data.get("salience"), 0.3),
+            durability=clean_text(data.get("durability"), 24) or "normal",
+            sensitivity=clean_text(data.get("sensitivity"), 24) or "private",
+            reinforcement_score=cls._float(data.get("reinforcement_score"), 0.0),
+            injection_count=max(0, _int(data.get("injection_count"))),
+            last_injected_at=clean_text(data.get("last_injected_at"), 80),
+            canonical_key=clean_text(data.get("canonical_key"), 240),
             review_status=clean_text(data.get("review_status"), 40) or "auto",
             tags=cls._list(data.get("tags")),
             metadata=cls._dict(data.get("metadata")),

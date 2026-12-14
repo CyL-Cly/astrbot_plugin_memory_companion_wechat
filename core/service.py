@@ -76,6 +76,7 @@ from .models import (
     json_loads,
     memory_embedding_text,
     memory_embedding_text_hash,
+    stable_digest,
     stable_fingerprint,
     utc_now,
 )
@@ -779,7 +780,7 @@ class MemoryCompanionService:
         self,
         batch_id: str = "",
         *,
-        upgrade_legacy: bool = True,
+        upgrade_legacy: bool = False,
     ) -> dict[str, Any]:
         return await self.chat_importer.status(batch_id, upgrade_legacy=upgrade_legacy)
 
@@ -13004,8 +13005,7 @@ class MemoryCompanionService:
         )
 
     def stable_id(self, *parts: Any) -> str:
-        raw = "|".join(clean_text(part, 500) for part in parts if part is not None)
-        digest = hashlib.sha1(raw.encode("utf-8", errors="ignore")).hexdigest()[:20]
+        digest = stable_digest(*parts, legacy_limit=500)[:20]
         return f"mem_{digest}"
 
     def _compute_time_of_day(self) -> str:

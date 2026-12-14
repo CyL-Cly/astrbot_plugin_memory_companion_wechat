@@ -477,26 +477,15 @@ QQChatExporter 的 JSON 会优先使用毫秒时间戳，保留原消息 ID、�
 /mcomp data import <jsonl_path>
 ```
 
-## 可重复基准
+## 可重复本地验证
 
-仓库提供确定性的本地 basic 检索基准：
-
-```text
-python benchmarks/run_memory_benchmark.py --size 1000 --repeats 5
-```
-
-输出包含 `hit_at_5`、逐查询命中率、私聊查询中的群聊隐私泄漏数、加载耗时、查询延迟和外部检索模型调用数；`active_reconstruction` 还会报告多跳与时间证据命中、平均步数、工具调用数、估算输出 Token、P95 延迟和未授权召回数。该脚本不代表 Embedding、Rerank、阶段总结或真实主模型决策成本；跨插件比较必须固定相同数据、模型、硬件与配置。
-
-召回质量还有一套离线评测流程，用于在调整评分权重前后对比 recall@k / MRR / hit@1：
+当前发布树不附早期审查提到的 `benchmarks/` 与 `scripts/` 开发工具，不能把那些历史命令当作现行入口。无需真实账号、Provider 或线上服务的基础回归可直接运行：
 
 ```text
-python benchmarks/run_recall_evaluation.py export --db <记忆库路径> --out eval_cases.jsonl
-# 人工标注 eval_cases.jsonl 中每行的 relevant_ids（不应召回的填 ["__none__"]）
-python benchmarks/run_recall_evaluation.py evaluate --db <记忆库路径> --cases eval_cases.jsonl --top-k 6
-python benchmarks/run_recall_evaluation.py synthetic   # 无生产数据时的自检
+python -X utf8 -m unittest tests.test_operations tests.test_summarizer_reference_integrity
 ```
 
-`export` 与 `evaluate` 均以只读方式打开数据库，不会改动访问计数。
+这些测试使用临时目录、SQLite 与模拟响应。检索评分、权限和召回质量应继续通过 `tests/` 中相应的独立测试验证；跨插件性能或模型比较仍须固定数据、模型、硬件与配置，不能用单元测试结果代替基准结论。
 
 ## LivingMemory 迁移
 

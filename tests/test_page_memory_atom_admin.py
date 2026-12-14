@@ -83,6 +83,37 @@ class PageMemoryAtomAdminTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("durable", kwargs["durability"])
         self.assertEqual("restricted", kwargs["sensitivity"])
 
+    async def test_import_status_defaults_to_read_only(self) -> None:
+        service = SimpleNamespace(
+            historical_chat_import_status=AsyncMock(return_value={"batch": {"id": "old"}})
+        )
+        api = PluginPageApi(SimpleNamespace(service=service))
+        with (
+            patch.object(page_api_module, "request", SimpleNamespace(args={})),
+            patch.object(page_api_module, "jsonify", side_effect=lambda body: body),
+        ):
+            await api.conversation_import_status()
+        self.assertFalse(
+            service.historical_chat_import_status.await_args.kwargs["upgrade_legacy"]
+        )
+
+    async def test_visibility_and_lifecycle_aliases_are_rejected(self) -> None:
+        for field, value in (("visibility", "public"), ("lifecycle", "active")):
+            with self.subTest(field=field):
+                response, store = await self.invoke({"id": "memory-1", field: value})
+                self.assertEqual(400, response.status_code)
+                self.assertEqual(f"invalid {field}", response["error"])
+                store.update_memory_payload.assert_not_awaited()
+
+    async def test_storage_enums_are_forwarded_unchanged(self) -> None:
+        response, store = await self.invoke(
+            {"id": "memory-1", "visibility": "private_pair", "lifecycle": "stable_memory"}
+        )
+        self.assertEqual(200, response.status_code)
+        kwargs = store.update_memory_payload.await_args.kwargs
+        self.assertEqual("private_pair", kwargs["visibility"])
+        self.assertEqual("stable_memory", kwargs["lifecycle"])
+
     async def test_invalid_enum_does_not_reach_store_update(self) -> None:
         response, store = await self.invoke(
             {"id": "memory-1", "validity_status": "revived-by-typo"}

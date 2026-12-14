@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import unittest
+from datetime import datetime
+from unittest.mock import patch
 
 
 try:
@@ -203,6 +205,69 @@ class SummarizerReferenceIntegrityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([], normalized["_validation_errors"])
         self.assertEqual("low", summarizer.summary_quality(normalized))
         self.assertIn("已剔除", normalized["_quality_warnings"][0])
+
+    def test_cross_date_fields_use_their_own_validated_refs(self) -> None:
+        rows = [
+            {
+                "id": "event-oct-1",
+                "event_type": "user_message",
+                "scope": "private",
+                "subject_id": "u1",
+                "content": "我明天要去医院。",
+                "occurred_at": "2026-10-01T08:00:00+08:00",
+            },
+            {
+                "id": "event-oct-3",
+                "event_type": "user_message",
+                "scope": "private",
+                "subject_id": "u1",
+                "content": "他明天要去学校。",
+                "occurred_at": "2026-10-03T09:00:00+08:00",
+            },
+        ]
+        payload = {
+            "summary": "我明天要去医院。",
+            "canonical_summary": "我明天要去医院。",
+            "summary_refs": ["event-oct-1"],
+            "routine_check_notes": ["我明天要去医院。"],
+            "key_facts": [
+                {"fact": "我明天要去医院", "refs": ["event-oct-1"]},
+                {"fact": "他明天要去学校", "refs": ["event-oct-3"]},
+            ],
+        }
+        fixed_now = datetime.fromisoformat("2030-01-20T00:00:00+08:00")
+        with patch.object(
+            MemorySummarizer,
+            "_now_local",
+            classmethod(lambda cls: fixed_now),
+        ):
+            normalized = MemorySummarizer()._normalize_payload(payload, rows)
+
+        self.assertEqual([], normalized["_validation_errors"])
+        self.assertIn("2026-10-02", normalized["summary"])
+        self.assertIn("2026-10-02", normalized["canonical_summary"])
+        self.assertIn("2026-10-02", normalized["persona_summary"])
+        self.assertIn("2026-10-02", normalized["routine_check_notes"][0])
+        self.assertEqual(2, len(normalized["key_facts"]))
+        self.assertIn("2026-10-02", normalized["key_facts"][0])
+        self.assertIn("2026-10-04", normalized["key_facts"][1])
+        self.assertNotIn("2030-01-21", json.dumps(normalized, ensure_ascii=False))
+
+    def test_ambiguous_dates_stay_relative_and_wrong_absolute_date_is_rejected(self) -> None:
+        rows = [
+            {"id": "one", "content": "我明天要去医院。", "occurred_at": "2026-10-01T08:00:00+08:00"},
+            {"id": "two", "content": "他明天要去学校。", "occurred_at": "2026-10-03T09:00:00+08:00"},
+        ]
+        self.assertEqual(
+            "明天仍未确定",
+            MemorySummarizer._normalize_relative_time_mentions("明天仍未确定", rows),
+        )
+        self.assertTrue(
+            MemorySummarizer.fact_supported_by_rows("我2026-10-02要去医院", [rows[0]])
+        )
+        self.assertFalse(
+            MemorySummarizer.fact_supported_by_rows("我2026-10-03要去医院", [rows[0]])
+        )
 
     async def test_summary_refs_are_normalized_like_key_fact_refs(self) -> None:
         """§6.8-4: summary_refs must be normalized with the same helper as key_facts refs.

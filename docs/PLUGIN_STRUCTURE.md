@@ -22,8 +22,6 @@
 | `pages/记忆面板/` | 标准管理界面、放映馆界面、静态资源和演示档案 |
 | `data/` | 本地工作区产生的配置和模板，排除插件发布；AstrBot 运行时数据库位于 `StarTools.get_data_dir()` 返回的位置 |
 | `tests/` | 单元、异步集成、权限回归、契约和页面后端测试 |
-| `benchmarks/` | 可重复的离线精度审计与召回评测入口 |
-| `scripts/` | 面向具体性能、查询计划和模型数据的开发期探针 |
 | `docs/contracts/` | 查询工具的版本化 Schema、示例和契约说明；部分运行模块会从这里加载契约文件 |
 | `docs/evaluations/` | 评测数据与运行结果，不作为运行时代码或通过声明 |
 
@@ -62,13 +60,13 @@ AstrBot event
 
 ## 验证
 
-不依赖 AstrBot 的离线评测可在系统 Python 中运行：
+不依赖 AstrBot 的离线回归可在系统 Python 中运行：
 
 ```powershell
-python -X utf8 -m unittest tests.test_recall_evaluation
-python -X utf8 -m benchmarks.audit_memory_precision
-python -X utf8 -m benchmarks.run_recall_evaluation synthetic --decoys 40
+python -X utf8 -m unittest tests.test_operations tests.test_summarizer_reference_integrity
 ```
+
+早期开发环境使用的 `benchmarks/`、`scripts/` 未随当前发布树提供；历史审查中的对应命令不是现行验证入口。
 
 涉及 AstrBot 或 Quart 的测试使用 AstrBot 自带 Python，并把 AstrBot `backend/app` 加入模块搜索路径：
 

@@ -74,9 +74,9 @@ class PanelRegressionTests(unittest.TestCase):
         self.assertEqual(1, block.count('apiPost("/memory/update"'))
         self.assertNotIn('apiPost("/memory/visibility"', block)
         self.assertNotIn('apiPost("/memory/lifecycle"', block)
-        # 可见性与生命周期必须随同一次更新提交，而不是各自再发一次请求。
-        self.assertIn('visibility: $("#editVisibility").value,', block)
-        self.assertIn('lifecycle: $("#editLifecycle").value,', block)
+        # 规范值随同一次更新提交；旧值占位的空选项必须省略字段以保留原值。
+        self.assertIn('if (visibility) payload.visibility = visibility;', block)
+        self.assertIn('if (lifecycle) payload.lifecycle = lifecycle;', block)
 
     def test_panel_uses_authenticated_same_origin_http_when_page_bridge_is_unavailable(self) -> None:
         self.assertIn("function canUseHttpFallback()", self.script)

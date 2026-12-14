@@ -520,11 +520,23 @@ class MemorySummarizer:
 
     def _normalize_payload(self, payload: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
         payload = dict(payload or {})
+        row_by_id = {
+            clean_text(row.get("id"), 160): row
+            for row in rows
+            if clean_text(row.get("id"), 160)
+        }
+        valid_ids = set(row_by_id)
+        raw_refs = payload.get("summary_refs") or []
+        raw_refs = [raw_refs] if isinstance(raw_refs, str) else raw_refs
+        raw_refs = raw_refs if isinstance(raw_refs, list) else []
+        normalized_refs = [clean_text(ref, 160) for ref in raw_refs]
+        refs = list(dict.fromkeys(ref for ref in normalized_refs if ref in valid_ids))
+        summary_rows = [row_by_id[ref] for ref in refs] if refs else rows
         summary = self._sanitize_generated_memory_text(
             clean_text(payload.get("summary"), self.max_summary_chars),
             self.max_summary_chars,
         )
-        summary = self._normalize_relative_time_mentions(summary, rows)
+        summary = self._normalize_relative_time_mentions(summary, summary_rows)
         dropped_facts: list[str] = []
         key_facts_with_refs, self_fact_warnings, self_fact_errors = self._normalize_key_facts_with_validation(
             payload.get("key_facts") or payload.get("facts"),
@@ -539,7 +551,7 @@ class MemorySummarizer:
         routine_check_notes = [
             self._normalize_relative_time_mentions(
                 self._sanitize_generated_memory_text(item, 180),
-                rows,
+                summary_rows,
             )
             for item in routine_check_notes
         ]
@@ -558,7 +570,7 @@ class MemorySummarizer:
             clean_text(payload.get("canonical_summary"), self.max_summary_chars),
             self.max_summary_chars,
         )
-        canonical = self._normalize_relative_time_mentions(canonical, rows)
+        canonical = self._normalize_relative_time_mentions(canonical, summary_rows)
         if not canonical:
             parts = [summary] if summary else []
             if key_facts:
@@ -566,17 +578,6 @@ class MemorySummarizer:
             if routine_check_notes:
                 parts.append("；".join(routine_check_notes))
             canonical = clean_text(" | ".join(parts), self.max_summary_chars)
-        valid_ids = {clean_text(row.get("id"), 160) for row in rows}
-        raw_refs = payload.get("summary_refs") or []
-        raw_refs = [raw_refs] if isinstance(raw_refs, str) else raw_refs
-        raw_refs = raw_refs if isinstance(raw_refs, list) else []
-        # Normalize once, with the same helper the key_facts and associations
-        # refs use. Comparing the raw string here rejected a ref that only
-        # differed by whitespace even though the identical id matched in
-        # key_facts, so the same batch reported "summary_refs 含本批次不存在
-        # 的 event_id" for a reference that was in fact valid.
-        normalized_refs = [clean_text(ref, 160) for ref in raw_refs]
-        refs = list(dict.fromkeys(ref for ref in normalized_refs if ref in valid_ids))
         # ``_validation_errors`` is the hard contract: a payload that violates it
         # is retried and finally frozen, so it may only carry failures the batch
         # genuinely cannot be saved from.  Citation softness lives in
@@ -620,7 +621,7 @@ class MemorySummarizer:
                         clean_text(payload.get("persona_summary") or summary, self.max_summary_chars),
                         self.max_summary_chars,
                     ),
-                    rows,
+                    summary_rows,
                 ),
                 "canonical_summary": canonical,
                 "topics": topics,
@@ -919,17 +920,19 @@ class MemorySummarizer:
                     if clean_text(ref, 160) in row_by_id
                 )
             )[:6]
-            if not refs or not self.fact_supported_by_rows(content, [row_by_id[ref] for ref in refs]):
+            if not refs:
                 continue
-
+            cited_rows = [row_by_id[ref] for ref in refs]
             cue = clean_text(
-                self._normalize_relative_time_mentions(cue, rows),
+                self._normalize_relative_time_mentions(cue, cited_rows),
                 self.ASSOCIATION_FIELD_LIMITS["cue"],
             )
             content = clean_text(
-                self._normalize_relative_time_mentions(content, rows),
+                self._normalize_relative_time_mentions(content, cited_rows),
                 self.ASSOCIATION_FIELD_LIMITS["content"],
             )
+            if not self.fact_supported_by_rows(content, cited_rows):
+                continue
             key = (cue.casefold(), tag.casefold(), content.casefold(), layer)
             if key in seen:
                 continue
@@ -1154,11 +1157,13 @@ class MemorySummarizer:
     def _relative_time_anchor(cls, rows: list[dict[str, Any]]) -> tuple[str, str, str]:
         """Return (anchor, anchor-1day, anchor+1day) the relative-time rewrite uses."""
         dates = cls._rows_local_dates(rows)
-        anchor = dates[0] if len(dates) == 1 else cls._now_local().strftime("%Y-%m-%d")
+        if len(dates) != 1:
+            return "", "", ""
+        anchor = dates[0]
         try:
             anchor_dt = datetime.fromisoformat(anchor).replace(tzinfo=cls._local_tz())
         except Exception:
-            anchor_dt = cls._now_local()
+            return "", "", ""
         midnight = anchor_dt.replace(hour=0, minute=0, second=0, microsecond=0)
         previous = datetime.fromtimestamp(midnight.timestamp() - 86400, tz=cls._local_tz())
         following = datetime.fromtimestamp(midnight.timestamp() + 86400, tz=cls._local_tz())
@@ -1178,7 +1183,7 @@ class MemorySummarizer:
         checker then rejected as ungrounded, which failed correct batches.
         """
         anchor, previous, following = cls._relative_time_anchor(rows)
-        vocabulary = [*cls._rows_local_dates(rows), anchor, previous, following]
+        vocabulary = [*cls._rows_local_dates(rows), *(value for value in (anchor, previous, following) if value)]
         vocabulary.extend(cls._rows_local_time_labels(rows))
         return vocabulary
 
@@ -1188,6 +1193,8 @@ class MemorySummarizer:
         if not text:
             return ""
         anchor, yesterday_date, tomorrow_date = cls._relative_time_anchor(rows)
+        if not anchor:
+            return text
 
         replacements = [
             (r"昨晚|昨天晚上", f"{yesterday_date} 晚上"),
@@ -1455,7 +1462,7 @@ class MemorySummarizer:
 
         规则（对齐 M-02「错误断言不能仅凭词语重合通过证据验证」，同时不误杀合法换算）：
         - 只校验**完整日期**（YYYY-MM-DD / M/D / M月D日）与**周几**——正文里被讨论的
-          日期、消息自身时间戳、以及「明天/明年/月底」这类相对说法的换算结果都算有依据；
+          日期、消息自身时间戳、以及按引用消息换算出的「昨天/明天」日期算有依据；
         - 无从判定的写法（只有月、只有日）不参与拒绝；
         - 日期紧接时段的时间前缀须有正文或时间戳支持；独立时段/钟点不作硬校验，
           避免把所描述事件的时间强行等同于消息发送时间。
@@ -1466,19 +1473,22 @@ class MemorySummarizer:
         claim_weekdays = set(_WEEKDAY_RE.findall(compact_fact))
         if not claim_dates and not claim_weekdays:
             return ""
-        # 正文含相对时间说法 → 断言里的绝对日期/周几可能是换算出来的，无法证伪
-        if any(hint in text for hint in _RELATIVE_TIME_HINTS):
-            return ""
+        has_relative_hint = any(hint in text for hint in _RELATIVE_TIME_HINTS)
         evidence_dates = cls._date_tokens(text) | cls._date_tokens(time_evidence)
+        if has_relative_hint:
+            # Relative wording supports only the dates derived from the cited
+            # messages; it must not whitelist an arbitrary absolute date.
+            evidence_dates |= cls._date_tokens(" ".join(cls._relative_time_vocabulary(rows)))
         evidence_weekdays = set(_WEEKDAY_RE.findall(text)) | set(_WEEKDAY_RE.findall(time_evidence))
         missing = [
             cls._format_date_claim(claim)
             for claim in sorted(claim_dates)
             if not cls._date_supported(claim, evidence_dates)
         ]
-        missing.extend("周%s" % weekday for weekday in sorted(claim_weekdays)
-                       if weekday not in evidence_weekdays)
-        if time_evidence:
+        if not has_relative_hint:
+            missing.extend("周%s" % weekday for weekday in sorted(claim_weekdays)
+                           if weekday not in evidence_weekdays)
+        if time_evidence and not has_relative_hint:
             for pattern, _ in _DATE_PATTERNS:
                 dated_period = re.compile(
                     pattern.pattern + r"(?P<period>上午|下午|早上|晚上|凌晨|中午|傍晚|深夜)"
@@ -1576,12 +1586,6 @@ class MemorySummarizer:
                 if not raw_refs:
                     warnings.append("部分关键事实不受原文支持，已从本批事实中剔除")
                     continue
-            fact = self._normalize_relative_time_mentions(
-                self._sanitize_generated_memory_text(clean_text(raw_fact, 160), 160),
-                rows,
-            )
-            if len(fact) < 2 or self._looks_like_prompt_injection(fact):
-                continue
             if isinstance(raw_refs, str):
                 raw_refs = [raw_refs]
             if not isinstance(raw_refs, list):
@@ -1591,6 +1595,13 @@ class MemorySummarizer:
                 if drop_reasons is not None:
                     drop_reasons.append(f"第 {index + 1} 条关键事实的 refs 不是本批次存在的 event_id")
                 errors.append("关键事实引用了本批次不存在的 event_id，请改用本批消息的真实 id")
+                continue
+            cited_rows = [row_by_id[ref] for ref in refs]
+            fact = self._normalize_relative_time_mentions(
+                self._sanitize_generated_memory_text(clean_text(raw_fact, 160), 160),
+                cited_rows,
+            )
+            if len(fact) < 2 or self._looks_like_prompt_injection(fact):
                 continue
             evidence = self._key_fact_evidence(item, raw_fact, refs, row_by_id)
             if not evidence:

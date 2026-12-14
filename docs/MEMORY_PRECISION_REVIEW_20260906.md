@@ -157,13 +157,9 @@ M-06：`core/store.py:11532` 每次真正注入后把 reinforcement_score 增加
 
 ## 7. 复现与验证记录
 
-离线脚本：[audit_memory_precision.py](../benchmarks/audit_memory_precision.py)。在本插件根目录运行：
+本次历史审查当时使用了 `benchmarks/audit_memory_precision.py`。该脚本及其 `benchmarks/` 目录未随当前发布树提供，因此本节只保留当时的方法与结果记录，不提供失效链接或现行运行命令。
 
-```powershell
-python -X utf8 -m benchmarks.audit_memory_precision
-```
-
-脚本使用临时 SQLite、合成向量和文本，不连接真实模型或读取生产库。输出各检查的 expected/observed；`matches_expectation=false` 表示已复现当前行为与目标性质的差异，并不是插件修复后的测试结果。M-06 单独标为 design_tradeoff。六类问题的八个合成检查均复现，另记录一项强化机制观察。
+当时的脚本使用临时 SQLite、合成向量和文本，不连接真实模型或读取生产库。输出各检查的 expected/observed；`matches_expectation=false` 表示已复现当时行为与目标性质的差异，并不是插件修复后的测试结果。M-06 单独标为 design_tradeoff。六类问题的八个合成检查均复现，另记录一项强化机制观察。
 
 已运行以下现有测试，共 49 项通过：
 

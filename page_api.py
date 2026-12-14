@@ -28,7 +28,13 @@ from .core.bridge import serialize_memory
 from .core.capability_probe import CAPABILITY_SNAPSHOT_FIELDS
 from .core.coordination_status import build_coordination_status, project_p6_status
 from .core.identity import normalize_session_context_fields, parse_scope_from_session
-from .core.memory_atom import DURABILITY_LEVELS, SENSITIVITY_LEVELS, VALIDITY_STATUSES
+from .core.memory_atom import (
+    DURABILITY_LEVELS,
+    MEMORY_LIFECYCLES,
+    MEMORY_VISIBILITIES,
+    SENSITIVITY_LEVELS,
+    VALIDITY_STATUSES,
+)
 from .core.models import SessionContext, clean_text
 from .companion_page_bridge import (
     COMPANION_PLUGIN_ID,
@@ -769,7 +775,7 @@ class PluginPageApi:
 
     async def conversation_import_status(self):
         batch_id = clean_text(request.args.get("batch_id", ""), 120)
-        upgrade_legacy = self._bool(request.args.get("upgrade_legacy"), True)
+        upgrade_legacy = self._bool(request.args.get("upgrade_legacy"), False)
         try:
             result = await self.plugin.service.historical_chat_import_status(
                 batch_id,
@@ -1080,6 +1086,8 @@ class PluginPageApi:
         current = await self.plugin.service.store.get_memory(memory_id)
         if current is None:
             return self._err("memory not found", 404)
+        visibility = self._optional_choice(payload, "visibility", MEMORY_VISIBILITIES)
+        lifecycle = self._optional_choice(payload, "lifecycle", MEMORY_LIFECYCLES)
         validity_status = self._optional_choice(payload, "validity_status", VALIDITY_STATUSES)
         durability = self._optional_choice(payload, "durability", DURABILITY_LEVELS)
         sensitivity = self._optional_choice(payload, "sensitivity", SENSITIVITY_LEVELS)
@@ -1089,6 +1097,10 @@ class PluginPageApi:
             salience = self._optional_unit_score(payload, "salience")
         except ValueError as exc:
             return self._err(clean_text(exc, 240), 400)
+        if visibility is False:
+            return self._err("invalid visibility", 400)
+        if lifecycle is False:
+            return self._err("invalid lifecycle", 400)
         if validity_status is False:
             return self._err("invalid validity_status", 400)
         if durability is False:
@@ -1111,8 +1123,8 @@ class PluginPageApi:
             evidence=payload.get("evidence"),
             importance=payload.get("importance"),
             confidence=payload.get("confidence"),
-            visibility=payload.get("visibility"),
-            lifecycle=payload.get("lifecycle"),
+            visibility=visibility,
+            lifecycle=lifecycle,
             validity_status=validity_status,
             valid_from=valid_from,
             valid_to=valid_to,
@@ -1142,17 +1154,23 @@ class PluginPageApi:
 
     async def memory_visibility(self):
         payload = await self._json()
+        visibility = self._optional_choice(payload, "visibility", MEMORY_VISIBILITIES)
+        if not visibility:
+            return self._err("invalid visibility", 400)
         ok = await self.plugin.service.store.update_memory_visibility(
             clean_text(payload.get("id"), 120),
-            clean_text(payload.get("visibility"), 40),
+            visibility,
         )
         return self._ok({"updated": ok})
 
     async def memory_lifecycle(self):
         payload = await self._json()
+        lifecycle = self._optional_choice(payload, "lifecycle", MEMORY_LIFECYCLES)
+        if not lifecycle:
+            return self._err("invalid lifecycle", 400)
         ok = await self.plugin.service.store.update_memory_lifecycle(
             clean_text(payload.get("id"), 120),
-            clean_text(payload.get("lifecycle"), 40),
+            lifecycle,
         )
         return self._ok({"updated": ok})
 

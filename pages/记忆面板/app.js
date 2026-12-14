@@ -740,6 +740,24 @@ const LIFECYCLE_LABEL = {
   expired: "过期",
 };
 
+// Filters use broad display aliases; edits must use the stored enum values.
+const MEMORY_VISIBILITY_LABEL = {
+  private_pair: "私聊双方",
+  group_public: "群内公开",
+  bot_self: "仅 Bot 自身",
+  shareable: "可共享",
+  internal: "内部",
+};
+
+const MEMORY_LIFECYCLE_LABEL = {
+  raw_event: "原始事件",
+  short_term_candidate: "短期候选",
+  stable_memory: "稳定记忆",
+  open_loop: "未完成",
+  planned_projection: "计划投影",
+  archived: "归档",
+};
+
 const VALIDITY_LABEL = {
   current: "当前有效",
   historical: "历史有效",
@@ -810,6 +828,17 @@ function memoryRow(memory, index) {
 /* ============================================================
    记忆详情抽屉
    ============================================================ */
+function memoryEditOptions(labels, current) {
+  const currentValue = compact(current);
+  const known = Object.prototype.hasOwnProperty.call(labels, currentValue);
+  const legacy = known
+    ? ""
+    : '<option value="" selected>保留旧值：' + esc(currentValue || "未设置") + "（可选择新值）</option>";
+  return legacy + Object.keys(labels)
+    .map((key) => '<option value="' + key + '"' + (currentValue === key ? " selected" : "") + ">" + esc(labels[key]) + "</option>")
+    .join("");
+}
+
 function memoryDetailHtml(memory) {
   const type = compact(memory.memory_type);
   const scope = compact(memory.scope);
@@ -940,10 +969,10 @@ function memoryDetailHtml(memory) {
     '<div class="field is-inline"><span>置信度</span><input id="editConfidence" type="number" step="0.01" min="0" max="1" value="' + esc(num(memory.confidence, 2) === "-" ? "0.5" : num(memory.confidence, 2)) + '" /></div>' +
     '<div class="field is-inline"><span>显著性</span><input id="editSalience" type="number" step="0.01" min="0" max="1" value="' + esc(num(memory.salience, 2) === "-" ? "0.5" : num(memory.salience, 2)) + '" /></div>' +
     '<div class="field is-inline"><span>可见性</span><select id="editVisibility">' +
-      Object.keys(VISIBILITY_LABEL).map((key) => '<option value="' + key + '"' + (compact(memory.visibility) === key ? " selected" : "") + ">" + VISIBILITY_LABEL[key] + "</option>").join("") +
+      memoryEditOptions(MEMORY_VISIBILITY_LABEL, memory.visibility) +
     "</select></div>" +
     '<div class="field is-inline"><span>生命周期</span><select id="editLifecycle">' +
-      Object.keys(LIFECYCLE_LABEL).map((key) => '<option value="' + key + '"' + (compact(memory.lifecycle) === key ? " selected" : "") + ">" + LIFECYCLE_LABEL[key] + "</option>").join("") +
+      memoryEditOptions(MEMORY_LIFECYCLE_LABEL, memory.lifecycle) +
     "</select></div>" +
     '<div class="pill-row" style="justify-content:flex-end;margin-top:4px">' +
       '<button class="btn is-sm is-danger" type="button" id="deleteMemoryBtn">删除</button>' +
@@ -965,9 +994,11 @@ function bindMemoryActions(memoryId) {
         importance: Number($("#editImportance").value),
         confidence: Number($("#editConfidence").value),
         salience: Number($("#editSalience").value),
-        visibility: $("#editVisibility").value,
-        lifecycle: $("#editLifecycle").value,
       };
+      const visibility = $("#editVisibility").value;
+      const lifecycle = $("#editLifecycle").value;
+      if (visibility) payload.visibility = visibility;
+      if (lifecycle) payload.lifecycle = lifecycle;
       await withBusy("正在保存…", async () => {
         await apiPost("/memory/update", payload);
         invalidatePool();
@@ -3169,6 +3200,11 @@ defineView("external", {
    ============================================================ */
 const importState = { tab: "qq", caps: null, preview: null, status: null, batchId: "" };
 
+function historicalImportBatchId(body) {
+  const batch = body && typeof body.batch === "object" && body.batch ? body.batch : {};
+  return compact(batch.id) || compact(body && body.batch_id) || compact(body && body.id);
+}
+
 function previewSummary(result) {
   if (!result || typeof result !== "object") return "";
   const stats = result.stats && typeof result.stats === "object" ? result.stats : {};
@@ -3238,7 +3274,7 @@ defineView("chatimport", {
     }
     if (importState.batchId) {
       importState.status = await apiTry(
-        () => apiGet("/conversation-import/status?batch_id=" + encodeURIComponent(importState.batchId)),
+        () => apiGet("/conversation-import/status?batch_id=" + encodeURIComponent(importState.batchId) + "&upgrade_legacy=false"),
         null
       );
     }
@@ -3413,7 +3449,7 @@ defineView("chatimport", {
     if (recentRefresh) {
       recentRefresh.addEventListener("click", async () => {
         await withBusy("正在读取状态…", async () => {
-          const result = await apiTry(() => apiGet("/conversation-import/status"), null);
+          const result = await apiTry(() => apiGet("/conversation-import/status?upgrade_legacy=false"), null);
           const list = $("#recentList", node);
           const payload = result && result.result ? result.result : result;
           list.innerHTML =
@@ -3453,7 +3489,12 @@ defineView("chatimport", {
         await withBusy("正在生成记忆…", async () => {
           const result = await apiPost("/conversation-import/start", payload);
           const body = result.result || result;
-          importState.batchId = compact(body.batch_id) || compact(body.id);
+          importState.batchId = historicalImportBatchId(body);
+          if (!importState.batchId) {
+            toast("导入已受理，但响应缺少批次 ID，请在最近任务中选择", "error");
+            return;
+          }
+          importState.status = body;
           importState.preview = null;
           invalidatePool();
           toast("导入已启动", "ok");

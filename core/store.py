@@ -21,6 +21,8 @@ from .identity import parse_scope_from_session
 from .astrbot_compat import logger
 from .memory_atom import (
     DURABILITY_LEVELS,
+    MEMORY_LIFECYCLES,
+    MEMORY_VISIBILITIES,
     SENSITIVITY_LEVELS,
     VALIDITY_STATUSES,
     clamp_score,
@@ -3305,6 +3307,23 @@ class MemoryStore(SummaryBatchStore):
         inside a worker thread.
         """
         return await asyncio.to_thread(self.backup, suffix)
+
+    async def open_consistent_snapshot(self, path: Path) -> "MemoryStore":
+        """Open a read-only SQLite backup at a caller-owned temporary path."""
+
+        return await asyncio.to_thread(
+            self._guard_operation_sync,
+            self._open_consistent_snapshot_sync,
+            Path(path),
+        )
+
+    def _open_consistent_snapshot_sync(self, path: Path) -> "MemoryStore":
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            self._conn.commit()
+            with closing(sqlite3.connect(str(path))) as target_conn:
+                self._conn.backup(target_conn)
+        return MemoryStore(path, read_only=True)
 
     async def clear_all_memory_data(self) -> dict[str, Any]:
         return await asyncio.to_thread(self._clear_all_memory_data_sync)
@@ -11531,8 +11550,14 @@ class MemoryStore(SummaryBatchStore):
                     redact_sensitive_text(evidence if evidence is not None else row["evidence"]),
                     4000,
                 )
-                next_visibility = clean_text(visibility if visibility is not None else row["visibility"], 40) or row["visibility"]
-                next_lifecycle = clean_text(lifecycle if lifecycle is not None else row["lifecycle"], 40) or row["lifecycle"]
+                requested_visibility = clean_text(visibility, 40).lower() if visibility is not None else None
+                requested_lifecycle = clean_text(lifecycle, 40).lower() if lifecycle is not None else None
+                if requested_visibility is not None and requested_visibility not in MEMORY_VISIBILITIES:
+                    raise ValueError("invalid visibility")
+                if requested_lifecycle is not None and requested_lifecycle not in MEMORY_LIFECYCLES:
+                    raise ValueError("invalid lifecycle")
+                next_visibility = requested_visibility if requested_visibility is not None else row["visibility"]
+                next_lifecycle = requested_lifecycle if requested_lifecycle is not None else row["lifecycle"]
                 next_review_status = clean_text(
                     review_status if review_status is not None else row["review_status"],
                     40,
@@ -12143,7 +12168,9 @@ class MemoryStore(SummaryBatchStore):
 
     def _update_memory_visibility_sync(self, memory_id: str, visibility: str) -> bool:
         memory_id = clean_text(memory_id, 120)
-        visibility = clean_text(visibility, 40)
+        visibility = clean_text(visibility, 40).lower()
+        if visibility not in MEMORY_VISIBILITIES:
+            raise ValueError("invalid visibility")
         now = utc_now()
         with self._lock:  # noqa: SIM117
             with self._transaction_sync():
@@ -12170,7 +12197,9 @@ class MemoryStore(SummaryBatchStore):
         return await asyncio.to_thread(self._update_memory_lifecycle_sync, memory_id, lifecycle)
 
     def _update_memory_lifecycle_sync(self, memory_id: str, lifecycle: str) -> bool:
-        lifecycle = clean_text(lifecycle, 40)
+        lifecycle = clean_text(lifecycle, 40).lower()
+        if lifecycle not in MEMORY_LIFECYCLES:
+            raise ValueError("invalid lifecycle")
         with self._lock:
             cur = self._conn.execute(
                 "UPDATE memories SET lifecycle=?, validity_status=?, updated_at=? WHERE id=?",

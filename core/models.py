@@ -76,6 +76,33 @@ def json_loads(value: Any, fallback: Any) -> Any:
         return fallback
 
 
+def stable_digest(*parts: Any, legacy_limit: int) -> str:
+    """Hash complete normalized parts without legacy truncation collisions.
+
+    Short, delimiter-free inputs retain their historical digest so existing
+    idempotency keys do not all change on upgrade. Long or ambiguous inputs use
+    a domain-separated JSON array, which preserves every character and part
+    boundary instead of hashing only a truncated prefix.
+    """
+
+    normalized = [
+        re.sub(r"\s+", " ", str(part).replace("\u3000", " ")).strip()
+        for part in parts
+        if part is not None
+    ]
+    legacy_raw = "|".join(normalized)
+    legacy_safe = (
+        all(len(part) <= legacy_limit and "|" not in part for part in normalized)
+        and not legacy_raw.startswith("stable-v2:")
+    )
+    raw = legacy_raw if legacy_safe else "stable-v2:" + json.dumps(
+        normalized,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha1(raw.encode("utf-8", errors="ignore")).hexdigest()
+
+
 def stable_fingerprint(*parts: Any) -> str:
     raw = "|".join(clean_text(part, 1000).lower() for part in parts if part is not None)
     return hashlib.sha1(raw.encode("utf-8", errors="ignore")).hexdigest()

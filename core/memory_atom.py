@@ -12,6 +12,10 @@ VALIDITY_STATUSES = frozenset(
 )
 DURABILITY_LEVELS = frozenset({"ephemeral", "short", "normal", "durable", "pinned"})
 SENSITIVITY_LEVELS = frozenset({"public", "internal", "private", "restricted"})
+MEMORY_VISIBILITIES = frozenset({"private_pair", "group_public", "bot_self", "shareable", "internal"})
+MEMORY_LIFECYCLES = frozenset(
+    {"raw_event", "short_term_candidate", "stable_memory", "open_loop", "planned_projection", "archived"}
+)
 
 _SCOPED_KEY_RE = re.compile(r"^mav2:([0-9a-f]{24}):([0-9a-f]{40})$")
 

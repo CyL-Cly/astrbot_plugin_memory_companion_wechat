@@ -655,7 +655,7 @@ class HistoricalChatStoreTests(unittest.IsolatedAsyncioTestCase):
         importer._start_worker = started.append
 
         listing = await importer.status()
-        inspected = await importer.status("legacy-list-0000", upgrade_legacy=False)
+        inspected = await importer.status("legacy-list-0000")
         limited = await self.store.list_chat_import_batches(7)
 
         self.assertEqual(batch_count, len(listing["batches"]))
@@ -664,6 +664,24 @@ class HistoricalChatStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("completed", inspected["batch"]["state"])
         self.assertEqual({}, inspected["batch"]["stats"])
         self.assertEqual([], started)
+
+        await self.store.upsert_chat_import_batch({
+            "id": "legacy-explicit-resume",
+            "state": "completed",
+            "scope": "private",
+            "session_id": "qq:FriendMessage:legacy-resume",
+            "platform": "qq",
+            "user_id": "legacy-resume",
+            "bot_id": "legacy-bot",
+            "speaker_map": {},
+            "stats": {
+                "identity_links": {"version": importer.IDENTITY_LINKS_VERSION},
+                "summary_perspective": {"version": importer.SUMMARY_PERSPECTIVE_VERSION},
+            },
+        })
+        resumed = await importer.resume_batch("legacy-explicit-resume")
+        self.assertEqual("enriching", resumed["batch"]["state"])
+        self.assertEqual(["legacy-explicit-resume"], started)
 
     async def test_relationship_observation_cleanup_requests_complete_batch_history(self) -> None:
         for batch_id in ("cleanup-batch-a", "cleanup-batch-b"):

@@ -11,8 +11,10 @@ from astrbot.api.event.filter import PermissionType, permission_type
 from astrbot.api.provider import LLMResponse, ProviderRequest
 from astrbot.api.star import Context, Star, StarTools, register
 
+from .core.astrbot_compat import remove_temp_text
 from .core.bridge import MemoryCompanionBridge
 from .core.commands import MemoryCompanionCommandHandler
+from .core.injection import MEMORY_COMPANION_INJECTION_FOOTER, MEMORY_COMPANION_INJECTION_HEADER
 from .core.models import json_dumps
 from .core.event_query import bind_event_tool_schema
 from .core.query_session import bind_query_tool_schema, bind_query_tool_v3_schema, bind_source_query_v2_schema
@@ -121,6 +123,17 @@ class MemoryCompanionPlugin(Star):
             self.page_api = None
             logger.warning("[MemoryCompanion] 拓展页 API 注册失败: %s", exc, exc_info=True)
 
+    def _rollback_memory_injection(self, event: Any, req: Any, reason_code: str) -> None:
+        remove_temp_text(req, MEMORY_COMPANION_INJECTION_HEADER, MEMORY_COMPANION_INJECTION_FOOTER)
+        self.service._mark_memory_companion_injection_state(
+            event,
+            req,
+            injected=False,
+            conversation_memory=False,
+            slot_map={},
+            reason_code=reason_code,
+        )
+
     @filter.on_llm_request(priority=-20)
     async def on_llm_request(self, event: AstrMessageEvent, req: ProviderRequest):
         """LLM 请求前钩子：注入记忆上下文，支持可配置的熔断预算。
@@ -141,11 +154,13 @@ class MemoryCompanionPlugin(Star):
                 timeout=budget,
             )
         except asyncio.TimeoutError:
+            self._rollback_memory_injection(event, req, "hook_timeout")
             logger.warning(
                 "[MemoryCompanion] on_llm_request 钩子超时 %.1fs，本轮降级放行（无记忆注入）",
                 budget,
             )
         except Exception:
+            self._rollback_memory_injection(event, req, "hook_error")
             logger.exception(
                 "[MemoryCompanion] on_llm_request 钩子异常，本轮放行"
             )
